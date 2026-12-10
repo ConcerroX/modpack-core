@@ -1,0 +1,38 @@
+# Gradle
+.gradle/
+build/
+
+# Minecraft dev run directory
+run/
+
+# IDE
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+.settings/
+.classpath
+.project
+
+# Local temp
+*.tmp
+.tmp-*/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# AI assistant files
+.claude/
+CLAUDE.md
+CLAUDE.local.md
+AGENTS.md
+.mcp.json
+.cursor/
+.cursorrules
+.windsurf/
+.aider*
+.continue/
+.junie/
+.github/copilot-instructions.md
