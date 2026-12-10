@@ -3,7 +3,9 @@
   "minVersion": "0.8.7",
   "package": "com.concerrox.modpackcore.mixin",
   "compatibilityLevel": "JAVA_21",
-  "mixins": [],
+  "mixins": [
+    "PackRepositoryMixin"
+  ],
   "client": [],
   "injectors": {
     "defaultRequire": 1

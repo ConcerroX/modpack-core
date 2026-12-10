@@ -1,24 +1,45 @@
 package com.concerrox.modpackcore;
 
 import com.concerrox.modpackcore.config.ModpackCoreConfig;
+import com.concerrox.modpackcore.pack.PackRepositorySource;
 import com.mojang.logging.LogUtils;
+import java.nio.file.Path;
+import net.minecraft.server.packs.PackType;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.ModContainer;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.fml.config.ModConfig;
+import net.neoforged.fml.loading.FMLPaths;
+import net.neoforged.neoforge.event.AddPackFindersEvent;
 import org.slf4j.Logger;
 
 /**
- * Main mod entry point. Registers the mod configuration.
+ * Main mod entry point. Registers the mod configuration and the pack folders
+ * that are loaded automatically.
  */
 @Mod(ModpackCore.MOD_ID)
 public final class ModpackCore {
     public static final String MOD_ID = "modpack_core";
 
     private static final Logger LOGGER = LogUtils.getLogger();
+    private static final String DATA_PACKS_FOLDER = "datapacks";
+    private static final String RESOURCE_PACKS_FOLDER = "resourcepacks";
+    private static final String DATA_PACK_ORDER_FILE = "datapack_load_order.json";
+    private static final String RESOURCE_PACK_ORDER_FILE = "resourcepack_load_order.json";
 
     public ModpackCore(IEventBus modEventBus, ModContainer modContainer) {
         modContainer.registerConfig(ModConfig.Type.COMMON, ModpackCoreConfig.SPEC);
+        modEventBus.addListener(ModpackCore::addPackRepositorySources);
         LOGGER.info("Modpack Core loaded");
+    }
+
+    private static void addPackRepositorySources(AddPackFindersEvent event) {
+        Path base = FMLPaths.CONFIGDIR.get().resolve(MOD_ID);
+        switch (event.getPackType()) {
+            case SERVER_DATA -> event.addRepositorySource(new PackRepositorySource(
+                base.resolve(DATA_PACKS_FOLDER), PackType.SERVER_DATA, base.resolve(DATA_PACK_ORDER_FILE)));
+            case CLIENT_RESOURCES -> event.addRepositorySource(new PackRepositorySource(
+                base.resolve(RESOURCE_PACKS_FOLDER), PackType.CLIENT_RESOURCES, base.resolve(RESOURCE_PACK_ORDER_FILE)));
+        }
     }
 }
