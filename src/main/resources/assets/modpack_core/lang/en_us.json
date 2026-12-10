@@ -1,5 +1,9 @@
 {
   "modpack_core.configuration.title": "Modpack Core",
   "modpack_core.configuration.section.modpack.core.common.toml": "Options",
-  "modpack_core.configuration.section.modpack.core.common.toml.title": "Options"
+  "modpack_core.configuration.section.modpack.core.common.toml.title": "Options",
+  "modpack_core.command.regen.started": "Regenerating %s chunk(s), this may take a while",
+  "modpack_core.command.regen.progress": "Regenerated %s / %s - chunk [%s, %s]",
+  "modpack_core.command.regen.failed": "Failed to regenerate chunk [%s, %s]",
+  "modpack_core.command.regen.finished": "Regenerated %s of %s chunk(s)"
 }

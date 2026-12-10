@@ -2,6 +2,7 @@ package com.concerrox.modpackcore;
 
 import com.concerrox.modpackcore.config.ModpackCoreConfig;
 import com.concerrox.modpackcore.pack.PackRepositorySource;
+import com.concerrox.modpackcore.regen.RegenCommand;
 import com.mojang.logging.LogUtils;
 import java.nio.file.Path;
 import net.minecraft.server.packs.PackType;
@@ -10,12 +11,14 @@ import net.neoforged.fml.ModContainer;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.fml.config.ModConfig;
 import net.neoforged.fml.loading.FMLPaths;
+import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.AddPackFindersEvent;
+import net.neoforged.neoforge.event.RegisterCommandsEvent;
 import org.slf4j.Logger;
 
 /**
- * Main mod entry point. Registers the mod configuration and the pack folders
- * that are loaded automatically.
+ * Main mod entry point. Registers the mod configuration, the pack folders that
+ * are loaded automatically and the admin commands.
  */
 @Mod(ModpackCore.MOD_ID)
 public final class ModpackCore {
@@ -30,6 +33,7 @@ public final class ModpackCore {
     public ModpackCore(IEventBus modEventBus, ModContainer modContainer) {
         modContainer.registerConfig(ModConfig.Type.COMMON, ModpackCoreConfig.SPEC);
         modEventBus.addListener(ModpackCore::addPackRepositorySources);
+        NeoForge.EVENT_BUS.addListener(ModpackCore::registerCommands);
         LOGGER.info("Modpack Core loaded");
     }
 
@@ -41,5 +45,9 @@ public final class ModpackCore {
             case CLIENT_RESOURCES -> event.addRepositorySource(new PackRepositorySource(
                 base.resolve(RESOURCE_PACKS_FOLDER), PackType.CLIENT_RESOURCES, base.resolve(RESOURCE_PACK_ORDER_FILE)));
         }
+    }
+
+    private static void registerCommands(RegisterCommandsEvent event) {
+        RegenCommand.register(event.getDispatcher());
     }
 }

@@ -4,7 +4,12 @@
   "package": "com.concerrox.modpackcore.mixin",
   "compatibilityLevel": "JAVA_21",
   "mixins": [
-    "PackRepositoryMixin"
+    "ChunkHolderAccessor",
+    "ChunkMapAccessor",
+    "GenerationChunkHolderAccessor",
+    "LightEngineAccessor",
+    "PackRepositoryMixin",
+    "ServerChunkCacheAccessor"
   ],
   "client": [],
   "injectors": {
