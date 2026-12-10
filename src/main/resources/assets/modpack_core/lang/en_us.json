@@ -5,6 +5,7 @@
   "modpack_core.command.regen.started": "Regenerating %s chunk(s), this may take a while",
   "modpack_core.command.regen.progress": "Regenerated %s / %s - chunk [%s, %s]",
   "modpack_core.command.regen.failed": "Failed to regenerate chunk [%s, %s]",
+  "modpack_core.command.regen.claimed": "Skipped chunk [%s, %s]: it is claimed",
   "modpack_core.command.regen.finished": "Regenerated %s of %s chunk(s)",
   "modpack_core.gui.regenerate_chunks": "Regenerate Chunks (%s x %s)"
 }

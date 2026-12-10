@@ -1,11 +1,13 @@
 package com.concerrox.modpackcore.regen;
 
 import com.concerrox.modpackcore.ModpackCore;
+import com.concerrox.modpackcore.integration.OpenPartiesAndClaimsIntegration;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.context.CommandContext;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.core.BlockPos;
@@ -86,6 +88,16 @@ public final class RegenCommand {
         }
 
         ChunkPos pos = targets.get(index);
+
+        // Regenerating a claimed chunk would destroy everything its owner built there.
+        UUID claimOwner = OpenPartiesAndClaimsIntegration.getClaimOwner(
+            level.getServer(), level.dimension().location(), pos);
+        if (claimOwner != null) {
+            source.sendFailure(Component.translatable("modpack_core.command.regen.claimed", pos.x, pos.z));
+            level.getServer().execute(() -> step(level, targets, index + 1, done, source));
+            return;
+        }
+
         ChunkRegenerator.regenerate(level, pos).whenCompleteAsync((ok, error) -> {
             boolean success = Boolean.TRUE.equals(ok);
             int nextDone = success ? done + 1 : done;
