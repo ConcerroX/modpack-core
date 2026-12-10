@@ -3,6 +3,7 @@
   "minVersion": "0.8.7",
   "package": "com.concerrox.modpackcore.mixin",
   "compatibilityLevel": "JAVA_21",
+  "plugin": "com.concerrox.modpackcore.mixin.ModpackCoreMixinPlugin",
   "mixins": [
     "ChunkHolderAccessor",
     "ChunkMapAccessor",
@@ -11,7 +12,9 @@
     "PackRepositoryMixin",
     "ServerChunkCacheAccessor"
   ],
-  "client": [],
+  "client": [
+    "GuiMapMixin"
+  ],
   "injectors": {
     "defaultRequire": 1
   }

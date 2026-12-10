@@ -15,6 +15,7 @@ import net.minecraft.server.level.ChunkMap;
 import net.minecraft.server.level.FullChunkStatus;
 import net.minecraft.server.level.ServerChunkCache;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.level.ThreadedLevelLightEngine;
 import net.minecraft.server.level.TicketType;
 import net.minecraft.world.entity.Entity;
@@ -35,6 +36,13 @@ import org.slf4j.Logger;
 public final class ChunkRegenerator {
     private static final Logger LOGGER = LogUtils.getLogger();
 
+    /**
+     * Region ticket radius used while a chunk is being regenerated. Region tickets resolve to
+     * {@code ChunkLevel.byStatus(FULL) - radius}, so radius 1 yields BLOCK_TICKING, which is
+     * required for the regenerated chunk to be sent to tracking clients.
+     */
+    private static final int REGEN_TICKET_RADIUS = 1;
+
     private ChunkRegenerator() {
     }
 
@@ -49,7 +57,9 @@ public final class ChunkRegenerator {
 
         // The ticket has to be installed before the chunk map is touched. Without it the next
         // ticket pass recomputes the level from zero and demotes the holder created below.
-        source.addRegionTicket(TicketType.UNKNOWN, pos, 0, pos);
+        // Radius 1 maps to BLOCK_TICKING, which is also what makes the server send the chunk to
+        // clients once it has been generated again.
+        source.addRegionTicket(TicketType.UNKNOWN, pos, REGEN_TICKET_RADIUS, pos);
 
         discardEntities(level, pos);
 
@@ -75,10 +85,10 @@ public final class ChunkRegenerator {
         chunkMap.flushWorker();
 
         ChunkHolder holder = access.modpackcore$updateChunkScheduling(
-            key, ChunkLevel.byStatus(FullChunkStatus.FULL), null, ChunkLevel.MAX_LEVEL);
+            key, ChunkLevel.byStatus(FullChunkStatus.BLOCK_TICKING), null, ChunkLevel.MAX_LEVEL);
         access.modpackcore$promoteChunkMap();
         if (holder == null) {
-            source.removeRegionTicket(TicketType.UNKNOWN, pos, 0, pos);
+            source.removeRegionTicket(TicketType.UNKNOWN, pos, REGEN_TICKET_RADIUS, pos);
             LOGGER.error("Unable to schedule regeneration for chunk {}", pos);
             return CompletableFuture.completedFuture(false);
         }
@@ -87,13 +97,23 @@ public final class ChunkRegenerator {
         ((ChunkHolderAccessor) holder).modpackcore$updateFutures(chunkMap, level.getServer());
         chunkMap.runGenerationTasks();
 
-        return holder.getFullChunkFuture().thenApplyAsync(result -> {
-            source.removeRegionTicket(TicketType.UNKNOWN, pos, 0, pos);
+        return holder.getTickingChunkFuture().thenApplyAsync(result -> {
+            source.removeRegionTicket(TicketType.UNKNOWN, pos, REGEN_TICKET_RADIUS, pos);
             if (!result.isSuccess()) {
                 LOGGER.error("Worldgen failed for chunk {}: {}", pos, result.getError());
+            } else {
+                logTracking(level, pos);
             }
             return result.isSuccess();
         }, level.getServer());
+    }
+
+    private static void logTracking(ServerLevel level, ChunkPos pos) {
+        for (ServerPlayer player : level.players()) {
+            boolean tracked = player.getChunkTrackingView().contains(pos);
+            LOGGER.info("Regenerated {} - player {} tracking view contains chunk: {}",
+                pos, player.getGameProfile().getName(), tracked);
+        }
     }
 
     private static void discardEntities(ServerLevel level, ChunkPos pos) {

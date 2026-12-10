@@ -5,5 +5,6 @@
   "modpack_core.command.regen.started": "开始重新生成 %s 个区块，可能需要一段时间",
   "modpack_core.command.regen.progress": "已重新生成 %s / %s - 区块 [%s, %s]",
   "modpack_core.command.regen.failed": "区块 [%s, %s] 重新生成失败",
-  "modpack_core.command.regen.finished": "已重新生成 %s / %s 个区块"
+  "modpack_core.command.regen.finished": "已重新生成 %s / %s 个区块",
+  "modpack_core.gui.regenerate_chunks": "重新生成区块（%s × %s）"
 }

@@ -18,6 +18,7 @@ val minecraft_version_range: String by project
 val loader_version_range: String by project
 val mod_name: String by project
 val mod_license: String by project
+val xaeros_world_map_version: String by project
 
 version = mod_version
 group = mod_group_id
@@ -61,8 +62,21 @@ neoForge {
     }
 }
 
+repositories {
+    maven {
+        name = "Modrinth"
+        url = uri("https://api.modrinth.com/maven")
+        content {
+            includeGroup("maven.modrinth")
+        }
+    }
+}
+
 dependencies {
     implementation("net.neoforged:neoforge:${neo_version}")
+
+    // Optional integration target. Loaded in dev runs, never bundled with the mod.
+    implementation("maven.modrinth:xaeros-world-map:${xaeros_world_map_version}")
 }
 
 tasks.withType<ProcessResources>().configureEach {

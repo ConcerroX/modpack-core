@@ -3,6 +3,7 @@ package com.concerrox.modpackcore.regen;
 import com.concerrox.modpackcore.ModpackCore;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
+import com.mojang.brigadier.context.CommandContext;
 import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.commands.CommandSourceStack;
@@ -13,12 +14,14 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.ChunkPos;
 
 /**
- * Registers {@code /modpack_core regen <radius>}. Chunks are regenerated one at
- * a time to keep the server responsive.
+ * Registers the chunk regeneration commands:
+ * <ul>
+ *     <li>{@code /modpack_core regen <radius>} - square area around the command position</li>
+ *     <li>{@code /modpack_core regen area <fromX> <fromZ> <toX> <toZ>} - chunk rectangle, inclusive</li>
+ * </ul>
+ * Chunks are regenerated one at a time to keep the server responsive.
  */
 public final class RegenCommand {
-    private static final int MAX_RADIUS = 16;
-
     private RegenCommand() {
     }
 
@@ -26,20 +29,50 @@ public final class RegenCommand {
         dispatcher.register(Commands.literal(ModpackCore.MOD_ID)
             .then(Commands.literal("regen")
                 .requires(source -> source.hasPermission(2))
-                .then(Commands.argument("radius", IntegerArgumentType.integer(0, MAX_RADIUS))
-                    .executes(context -> regenerate(
-                        context.getSource(), IntegerArgumentType.getInteger(context, "radius"))))));
+                .then(Commands.argument("radius", IntegerArgumentType.integer(0))
+                    .executes(RegenCommand::runRadius))
+                .then(Commands.literal("area")
+                    .then(Commands.argument("fromX", IntegerArgumentType.integer())
+                        .then(Commands.argument("fromZ", IntegerArgumentType.integer())
+                            .then(Commands.argument("toX", IntegerArgumentType.integer())
+                                .then(Commands.argument("toZ", IntegerArgumentType.integer())
+                                    .executes(RegenCommand::runArea))))))));
     }
 
-    private static int regenerate(CommandSourceStack source, int radius) {
-        ServerLevel level = source.getLevel();
-        ChunkPos center = new ChunkPos(BlockPos.containing(source.getPosition()));
+    private static int runRadius(CommandContext<CommandSourceStack> context) {
+        int radius = IntegerArgumentType.getInteger(context, "radius");
+        ChunkPos center = new ChunkPos(BlockPos.containing(context.getSource().getPosition()));
         List<ChunkPos> targets = new ArrayList<>();
         for (int dx = -radius; dx <= radius; dx++) {
             for (int dz = -radius; dz <= radius; dz++) {
                 targets.add(new ChunkPos(center.x + dx, center.z + dz));
             }
         }
+        return run(context.getSource(), targets);
+    }
+
+    private static int runArea(CommandContext<CommandSourceStack> context) {
+        int fromX = IntegerArgumentType.getInteger(context, "fromX");
+        int fromZ = IntegerArgumentType.getInteger(context, "fromZ");
+        int toX = IntegerArgumentType.getInteger(context, "toX");
+        int toZ = IntegerArgumentType.getInteger(context, "toZ");
+
+        int minX = Math.min(fromX, toX);
+        int maxX = Math.max(fromX, toX);
+        int minZ = Math.min(fromZ, toZ);
+        int maxZ = Math.max(fromZ, toZ);
+
+        List<ChunkPos> targets = new ArrayList<>((maxX - minX + 1) * (maxZ - minZ + 1));
+        for (int x = minX; x <= maxX; x++) {
+            for (int z = minZ; z <= maxZ; z++) {
+                targets.add(new ChunkPos(x, z));
+            }
+        }
+        return run(context.getSource(), targets);
+    }
+
+    private static int run(CommandSourceStack source, List<ChunkPos> targets) {
+        ServerLevel level = source.getLevel();
         source.sendSuccess(() -> Component.translatable("modpack_core.command.regen.started", targets.size()), true);
         step(level, targets, 0, 0, source);
         return targets.size();
