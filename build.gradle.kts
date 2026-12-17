@@ -20,6 +20,7 @@ val mod_name: String by project
 val mod_license: String by project
 val xaeros_world_map_version: String by project
 val open_parties_and_claims_version: String by project
+val c2me_version: String by project
 
 version = mod_version
 group = mod_group_id
@@ -79,6 +80,7 @@ dependencies {
     // Optional integration target. Loaded in dev runs, never bundled with the mod.
     implementation("maven.modrinth:xaeros-world-map:${xaeros_world_map_version}")
     implementation("maven.modrinth:open-parties-and-claims:${open_parties_and_claims_version}")
+    implementation("maven.modrinth:COlSi5iR:${c2me_version}")
 }
 
 tasks.withType<ProcessResources>().configureEach {

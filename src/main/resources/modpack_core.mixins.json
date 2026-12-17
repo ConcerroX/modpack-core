@@ -5,6 +5,8 @@
   "compatibilityLevel": "JAVA_21",
   "plugin": "com.concerrox.modpackcore.mixin.ModpackCoreMixinPlugin",
   "mixins": [
+    "C2MEChunkHolderMixin",
+    "C2MEChunkSystemMixin",
     "ChunkHolderAccessor",
     "ChunkMapAccessor",
     "GenerationChunkHolderAccessor",

@@ -14,6 +14,9 @@ import org.spongepowered.asm.mixin.extensibility.IMixinInfo;
 public final class ModpackCoreMixinPlugin implements IMixinConfigPlugin {
     private static final String XAERO_WORLD_MAP_MOD_ID = "xaeroworldmap";
     private static final String XAERO_WORLD_MAP_MIXIN = "GuiMapMixin";
+    private static final String C2ME_CHUNK_SYSTEM_MOD_ID = "c2me_rewrites_chunk_system";
+    private static final String C2ME_CHUNK_HOLDER_MIXIN = "C2MEChunkHolderMixin";
+    private static final String C2ME_CHUNK_SYSTEM_MIXIN = "C2MEChunkSystemMixin";
 
     @Override
     public void onLoad(String mixinPackage) {
@@ -29,12 +32,21 @@ public final class ModpackCoreMixinPlugin implements IMixinConfigPlugin {
         if (mixinClassName.endsWith(XAERO_WORLD_MAP_MIXIN)) {
             return isModLoaded(XAERO_WORLD_MAP_MOD_ID);
         }
+        if (mixinClassName.endsWith(C2ME_CHUNK_HOLDER_MIXIN)
+            || mixinClassName.endsWith(C2ME_CHUNK_SYSTEM_MIXIN)) {
+            return isModLoaded(C2ME_CHUNK_SYSTEM_MOD_ID);
+        }
         return true;
     }
 
     private static boolean isModLoaded(String modId) {
         LoadingModList mods = FMLLoader.getLoadingModList();
-        return mods != null && mods.getModFileById(modId) != null;
+        if (mods == null) {
+            return false;
+        }
+        return mods.getModFiles().stream()
+            .flatMap(file -> file.getMods().stream())
+            .anyMatch(mod -> modId.equals(mod.getModId()));
     }
 
     @Override

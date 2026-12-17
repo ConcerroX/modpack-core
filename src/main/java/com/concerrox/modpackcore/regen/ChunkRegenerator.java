@@ -1,5 +1,6 @@
 package com.concerrox.modpackcore.regen;
 
+import com.concerrox.modpackcore.integration.C2MEChunkSystemIntegration;
 import com.concerrox.modpackcore.mixin.ChunkHolderAccessor;
 import com.concerrox.modpackcore.mixin.ChunkMapAccessor;
 import com.concerrox.modpackcore.mixin.GenerationChunkHolderAccessor;
@@ -49,6 +50,14 @@ public final class ChunkRegenerator {
     public static CompletableFuture<Boolean> regenerate(ServerLevel level, ChunkPos pos) {
         ServerChunkCache source = level.getChunkSource();
         ChunkMap chunkMap = source.chunkMap;
+
+        // With C2ME the vanilla chunk maps are only a throttled compatibility layer, so the
+        // chunk has to be driven through C2ME's own ticket system instead.
+        if (C2MEChunkSystemIntegration.isActive(chunkMap)) {
+            discardEntities(level, pos);
+            return C2MEChunkSystemIntegration.regenerate(level, pos);
+        }
+
         ChunkMapAccessor access = (ChunkMapAccessor) chunkMap;
         long key = pos.toLong();
 
