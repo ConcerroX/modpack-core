@@ -5,6 +5,7 @@ import com.concerrox.modpackcore.integration.C2MEChunkSystemIntegration;
 import com.concerrox.modpackcore.network.RegenHighlightsPayload;
 import com.concerrox.modpackcore.pack.PackRepositorySource;
 import com.concerrox.modpackcore.regen.RegenCommand;
+import com.concerrox.modpackcore.server.IdleServerStopper;
 import com.mojang.logging.LogUtils;
 import java.nio.file.Path;
 import net.minecraft.server.packs.PackType;
@@ -56,6 +57,7 @@ public final class ModpackCore {
 
     private static void onServerTick(ServerTickEvent.Post event) {
         C2MEChunkSystemIntegration.tick(event.getServer());
+        IdleServerStopper.tick(event.getServer());
     }
 
     private static void addPackRepositorySources(AddPackFindersEvent event) {
