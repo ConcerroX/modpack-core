@@ -2,6 +2,7 @@ package com.concerrox.modpackcore;
 
 import com.concerrox.modpackcore.config.ModpackCoreConfig;
 import com.concerrox.modpackcore.integration.C2MEChunkSystemIntegration;
+import com.concerrox.modpackcore.network.RegenHighlightsPayload;
 import com.concerrox.modpackcore.pack.PackRepositorySource;
 import com.concerrox.modpackcore.regen.RegenCommand;
 import com.mojang.logging.LogUtils;
@@ -15,7 +16,9 @@ import net.neoforged.fml.loading.FMLPaths;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.AddPackFindersEvent;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
+import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
+import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 import org.slf4j.Logger;
 
 /**
@@ -35,9 +38,20 @@ public final class ModpackCore {
     public ModpackCore(IEventBus modEventBus, ModContainer modContainer) {
         modContainer.registerConfig(ModConfig.Type.COMMON, ModpackCoreConfig.SPEC);
         modEventBus.addListener(ModpackCore::addPackRepositorySources);
+        modEventBus.addListener(ModpackCore::registerPayloadHandlers);
         NeoForge.EVENT_BUS.addListener(ModpackCore::registerCommands);
         NeoForge.EVENT_BUS.addListener(ModpackCore::onServerTick);
+        NeoForge.EVENT_BUS.addListener(ModpackCore::onPlayerLoggedIn);
         LOGGER.info("Modpack Core loaded");
+    }
+
+    private static void registerPayloadHandlers(RegisterPayloadHandlersEvent event) {
+        event.registrar("1").optional().playToClient(
+            RegenHighlightsPayload.TYPE, RegenHighlightsPayload.STREAM_CODEC, RegenHighlightsPayload::handle);
+    }
+
+    private static void onPlayerLoggedIn(PlayerEvent.PlayerLoggedInEvent event) {
+        C2MEChunkSystemIntegration.syncHighlightsTo(event.getEntity());
     }
 
     private static void onServerTick(ServerTickEvent.Post event) {

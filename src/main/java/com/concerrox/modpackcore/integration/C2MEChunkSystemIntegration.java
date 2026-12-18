@@ -1,6 +1,7 @@
 package com.concerrox.modpackcore.integration;
 
 import com.concerrox.modpackcore.mixin.ServerChunkCacheAccessor;
+import com.concerrox.modpackcore.network.RegenHighlightsPayload;
 import com.mojang.logging.LogUtils;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
@@ -15,9 +16,12 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ChunkMap;
 import net.minecraft.server.level.ServerChunkCache;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.ai.village.poi.PoiManager;
 import net.minecraft.world.entity.ai.village.poi.PoiRecord;
 import net.minecraft.world.level.ChunkPos;
+import net.neoforged.neoforge.network.PacketDistributor;
 import org.slf4j.Logger;
 
 /**
@@ -81,10 +85,12 @@ public final class C2MEChunkSystemIntegration {
             erase(level, pos);
             WAITING_RELOAD.add(pending);
             LOGGER.info("C2ME regen: chunk {} was not loaded, marked and saved data erased", pos);
+            broadcastHighlights(level.getServer());
             return CompletableFuture.completedFuture(true);
         }
         PENDING.add(pending);
         LOGGER.info("C2ME regen: marked chunk {} for regeneration on its next unload", pos);
+        broadcastHighlights(level.getServer());
         return CompletableFuture.completedFuture(true);
     }
 
@@ -109,6 +115,7 @@ public final class C2MEChunkSystemIntegration {
                             pending.pos.x, pending.pos.z), false);
                     WAITING_RELOAD.add(pending);
                     iterator.remove();
+                    broadcastHighlights(server);
                 }
             }
             debugTicks++;
@@ -135,9 +142,39 @@ public final class C2MEChunkSystemIntegration {
                         Component.translatable("modpack_core.command.regen.regenerated",
                             pending.pos.x, pending.pos.z), false);
                     iterator.remove();
+                    broadcastHighlights(server);
                 }
             }
         }
+    }
+
+    /**
+     * Sends the current regeneration highlights to a single player.
+     */
+    public static void syncHighlightsTo(Entity entity) {
+        if (entity instanceof ServerPlayer player) {
+            PacketDistributor.sendToPlayer(player, new RegenHighlightsPayload(snapshot()));
+        }
+    }
+
+    private static void broadcastHighlights(MinecraftServer server) {
+        if (server.getPlayerList().getPlayers().isEmpty()) {
+            return;
+        }
+        PacketDistributor.sendToAllPlayers(new RegenHighlightsPayload(snapshot()));
+    }
+
+    private static List<RegenHighlightsPayload.Entry> snapshot() {
+        List<RegenHighlightsPayload.Entry> entries = new ArrayList<>();
+        for (Pending pending : PENDING) {
+            entries.add(new RegenHighlightsPayload.Entry(
+                pending.level.dimension().location(), pending.pos, RegenHighlightsPayload.STATE_PENDING));
+        }
+        for (Pending pending : WAITING_RELOAD) {
+            entries.add(new RegenHighlightsPayload.Entry(
+                pending.level.dimension().location(), pending.pos, RegenHighlightsPayload.STATE_ERASED));
+        }
+        return List.copyOf(entries);
     }
 
     private static void erase(ServerLevel level, ChunkPos pos) {

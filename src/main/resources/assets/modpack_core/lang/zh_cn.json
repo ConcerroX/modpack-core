@@ -10,5 +10,7 @@
   "modpack_core.command.regen.marked": "标记 %s/%s [%s, %s]",
   "modpack_core.command.regen.unloaded": "已卸载 [%s, %s]，数据已清除",
   "modpack_core.command.regen.regenerated": "已重新生成 [%s, %s]",
+  "modpack_core.highlight.pending": "已标记重新生成（等待卸载）",
+  "modpack_core.highlight.erased": "已标记重新生成（数据已清除，等待重载）",
   "modpack_core.gui.regenerate_chunks": "重新生成区块（%s × %s）"
 }

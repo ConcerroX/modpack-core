@@ -14,6 +14,7 @@ import org.spongepowered.asm.mixin.extensibility.IMixinInfo;
 public final class ModpackCoreMixinPlugin implements IMixinConfigPlugin {
     private static final String XAERO_WORLD_MAP_MOD_ID = "xaeroworldmap";
     private static final String XAERO_WORLD_MAP_MIXIN = "GuiMapMixin";
+    private static final String XAERO_MAP_HIGHLIGHTS_MIXIN = "XaeroMapHighlightsMixin";
 
     @Override
     public void onLoad(String mixinPackage) {
@@ -26,7 +27,8 @@ public final class ModpackCoreMixinPlugin implements IMixinConfigPlugin {
 
     @Override
     public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
-        if (mixinClassName.endsWith(XAERO_WORLD_MAP_MIXIN)) {
+        if (mixinClassName.endsWith(XAERO_WORLD_MAP_MIXIN)
+            || mixinClassName.endsWith(XAERO_MAP_HIGHLIGHTS_MIXIN)) {
             return isModLoaded(XAERO_WORLD_MAP_MOD_ID);
         }
         return true;

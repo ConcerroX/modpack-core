@@ -13,7 +13,8 @@
     "ServerChunkCacheAccessor"
   ],
   "client": [
-    "GuiMapMixin"
+    "GuiMapMixin",
+    "XaeroMapHighlightsMixin"
   ],
   "injectors": {
     "defaultRequire": 1

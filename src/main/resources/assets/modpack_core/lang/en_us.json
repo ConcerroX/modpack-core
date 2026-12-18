@@ -10,5 +10,7 @@
   "modpack_core.command.regen.marked": "Marked %s/%s [%s, %s]",
   "modpack_core.command.regen.unloaded": "Unloaded [%s, %s], data erased",
   "modpack_core.command.regen.regenerated": "Regenerated [%s, %s]",
+  "modpack_core.highlight.pending": "Marked for regeneration (waiting for unload)",
+  "modpack_core.highlight.erased": "Marked for regeneration (data erased, waiting for reload)",
   "modpack_core.gui.regenerate_chunks": "Regenerate Chunks (%s x %s)"
 }
