@@ -1,65 +1,56 @@
 package com.concerrox.modpackcore.integration;
 
+import com.concerrox.modpackcore.mixin.ServerChunkCacheAccessor;
 import com.mojang.logging.LogUtils;
-import java.lang.reflect.Array;
-import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.ArrayList;
+import java.util.Iterator;
+import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicReference;
-import java.util.function.Consumer;
-import net.minecraft.server.level.ChunkHolder;
-import net.minecraft.server.level.ChunkLevel;
+import net.minecraft.core.BlockPos;
+import net.minecraft.network.chat.Component;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ChunkMap;
-import net.minecraft.server.level.FullChunkStatus;
+import net.minecraft.server.level.ServerChunkCache;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.ai.village.poi.PoiManager;
+import net.minecraft.world.entity.ai.village.poi.PoiRecord;
 import net.minecraft.world.level.ChunkPos;
-import net.minecraft.world.level.chunk.ChunkAccess;
-import net.minecraft.world.level.chunk.ProtoChunk;
-import net.minecraft.world.level.chunk.status.ChunkStatus;
 import org.slf4j.Logger;
 
 /**
  * Reflective bridge to C2ME's chunk system rewrite.
  * <p>
  * C2ME replaces the vanilla chunk system with its own FlowSched-based scheduler and makes the
- * vanilla chunk maps a throttled compatibility layer. Its chunk status is held up by dependency
- * tickets between neighboring chunks, so a single chunk cannot be dropped to an unloaded status
- * while its neighbors are loaded. Regeneration therefore rewinds the chunk's status back to
- * {@code DEFERRED} while keeping the ticket targets untouched, wipes the chunk state and the
- * saved data, and lets C2ME's scheduler advance the chunk back up: it re-reads the (now empty)
- * data, runs world generation and sends the new chunk to clients.
+ * vanilla chunk maps a throttled compatibility layer. A loaded chunk is pinned by the ticket
+ * graph and inter-chunk dependency tickets, so it cannot be dropped back to an unloaded state
+ * on demand. Regeneration is therefore deferred to the next natural unload: the chunk is
+ * marked, and once C2ME unloads it on its own (releasing all of its bookkeeping), its saved
+ * data is erased so the next load generates it from scratch.
  */
 public final class C2MEChunkSystemIntegration {
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final String CHUNK_SYSTEM_ACCESS_CLASS =
         "com.ishland.c2me.rewrites.chunksystem.common.ducks.IChunkSystemAccess";
-    private static final Set<ChunkPos> REGENERATING = ConcurrentHashMap.newKeySet();
-    private static final ThreadLocal<Boolean> ALLOW_SET_LEVEL = ThreadLocal.withInitial(() -> false);
+    private static final List<Pending> PENDING = new ArrayList<>();
+    private static final List<Pending> WAITING_RELOAD = new ArrayList<>();
 
     private static Class<?> chunkSystemAccessClass;
-    private static Class<?> itemStatusClass;
-    private static Class<?> chunkStateClass;
-    private static Class<?> newChunkStatusClass;
-    private static Class<?> schedulerClass;
     private static Method getChunkSystemMethod;
     private static Method getHolderMethod;
     private static Method getStatusMethod;
-    private static Method getPrevMethod;
-    private static Method setStatusMethod;
-    private static Method markDirtyMethod;
-    private static Method getDependenciesMethod;
-    private static Method removeDependencyTicketMethod;
-    private static Method setDependenciesMethod;
-    private static Method flushDependencyCacheMethod;
-    private static Field consumptionsField;
+    private static Method getTargetStatusMethod;
+    private static Method getFlagsMethod;
+    private static Field ticketsField;
+    private static Method getTicketsForStatusMethod;
+    private static Class<?> itemStatusClass;
     private static Object[] allStatuses;
-    private static Object deferredStatus;
-    private static Class<?> keyStatusPairClass;
-    private static Constructor<?> chunkStateConstructor;
+    private static Method ordinalMethod;
+    private static int blockTickingOrdinal;
     private static boolean unavailable;
+    private static int debugTicks;
 
     private C2MEChunkSystemIntegration() {
     }
@@ -72,140 +63,322 @@ public final class C2MEChunkSystemIntegration {
     }
 
     /**
-     * Returns whether the given chunk is currently being regenerated. Checked by the C2ME
-     * mixins while the chunk is being rebuilt.
+     * Marks a chunk for regeneration: its saved data is erased once C2ME naturally unloads
+     * it, so the next load generates it from scratch. If the chunk is not loaded right now
+     * the saved data is erased immediately.
      */
-    public static boolean isRegenerating(ChunkPos pos) {
-        return REGENERATING.contains(pos);
-    }
-
-    /**
-     * Whether the current thread may drive {@code TheChunkSystem.vanillaIf$setLevel} while a
-     * chunk is being regenerated. Distance manager updates are ignored during the window.
-     */
-    public static boolean isSetLevelAllowed() {
-        return ALLOW_SET_LEVEL.get();
-    }
-
-    /**
-     * Regenerates a chunk through C2ME's chunk system. The chunk's status is rewound to
-     * {@code DEFERRED} (its ticket targets are left alone), its chunk state is cleared and its
-     * saved data is erased. C2ME's scheduler then advances it back up to block ticking, which
-     * reads the empty data and generates the chunk anew.
-     */
-    public static CompletableFuture<Boolean> regenerate(ServerLevel level, ChunkPos pos) {
+    public static CompletableFuture<Boolean> markForRegeneration(ServerLevel level, ChunkPos pos) {
         if (!ensureInitialized()) {
             return CompletableFuture.completedFuture(false);
         }
-        try {
-            ChunkMap chunkMap = level.getChunkSource().chunkMap;
-            Object chunkSystem = getChunkSystem(chunkMap);
-            if (chunkSystem == null) {
-                return CompletableFuture.completedFuture(false);
-            }
-            Object backing = getHolderMethod.invoke(chunkSystem, pos);
-            if (backing == null) {
-                LOGGER.error("C2ME has no holder for chunk {}", pos);
-                return CompletableFuture.completedFuture(false);
-            }
-
-            REGENERATING.add(pos);
-            resetTicketConsumptions(backing);
-            int currentOrdinal = getOrdinal(getStatusMethod.invoke(backing));
-            rewindToDeferred(backing);
-            releaseDependencies(backing, chunkSystem, currentOrdinal);
-            clearChunkState(backing);
-
-            chunkMap.flushWorker();
-            chunkMap.write(pos, null).join();
-            chunkMap.flushWorker();
-
-            markDirtyMethod.invoke(backing, chunkSystem);
-
-            Object holder = chunkMap.getVisibleChunkIfPresent(pos.toLong());
-            if (!(holder instanceof ChunkHolder chunkHolder)) {
-                REGENERATING.remove(pos);
-                LOGGER.error("C2ME lost the holder for chunk {} while regenerating", pos);
-                return CompletableFuture.completedFuture(false);
-            }
-            return chunkHolder.getTickingChunkFuture().thenApplyAsync(result -> {
-                REGENERATING.remove(pos);
-                if (!result.isSuccess()) {
-                    LOGGER.error("C2ME worldgen failed for chunk {}: {}", pos, result.getError());
-                    return false;
-                }
-                return true;
-            }, level.getServer());
-        } catch (ReflectiveOperationException | RuntimeException e) {
-            REGENERATING.remove(pos);
-            LOGGER.error("Unable to drive the C2ME chunk system for chunk {}", pos, e);
+        ChunkMap chunkMap = level.getChunkSource().chunkMap;
+        Object chunkSystem = getChunkSystem(chunkMap);
+        if (chunkSystem == null) {
             return CompletableFuture.completedFuture(false);
         }
+        Pending pending = new Pending(level, chunkMap, chunkSystem, pos);
+        if (pending.holder() == null) {
+            erase(level, pos);
+            WAITING_RELOAD.add(pending);
+            LOGGER.info("C2ME regen: chunk {} was not loaded, marked and saved data erased", pos);
+            return CompletableFuture.completedFuture(true);
+        }
+        PENDING.add(pending);
+        LOGGER.info("C2ME regen: marked chunk {} for regeneration on its next unload", pos);
+        return CompletableFuture.completedFuture(true);
     }
 
-    private static void rewindToDeferred(Object backing) throws ReflectiveOperationException {
-        Object status = getStatusMethod.invoke(backing);
-        while (status != deferredStatus && !status.equals(deferredStatus)) {
-            Object prev = getPrevMethod.invoke(status);
-            setStatusMethod.invoke(backing, prev, true);
-            status = prev;
+    /**
+     * Advances pending regenerations once per server tick on the server thread: erases the
+     * saved data of chunks that C2ME has unloaded since they were marked, and announces
+     * regenerated chunks once they are loaded again.
+     */
+    public static void tick(MinecraftServer server) {
+        if (!PENDING.isEmpty()) {
+            Iterator<Pending> iterator = PENDING.iterator();
+            while (iterator.hasNext()) {
+                Pending pending = iterator.next();
+                if (pending.server != server) {
+                    continue;
+                }
+                if (pending.holder() == null) {
+                    erase(pending.level, pending.pos);
+                    LOGGER.info("C2ME regen: chunk {} unloaded, saved data erased", pending.pos);
+                    server.getPlayerList().broadcastSystemMessage(
+                        Component.translatable("modpack_core.command.regen.unloaded",
+                            pending.pos.x, pending.pos.z), false);
+                    WAITING_RELOAD.add(pending);
+                    iterator.remove();
+                }
+            }
+            debugTicks++;
+            if (debugTicks % 20 == 0) {
+                for (Pending pending : PENDING) {
+                    if (pending.server == server) {
+                        LOGGER.info("C2ME regen debug: pending {} holder={}", pending.pos,
+                            pending.describe());
+                    }
+                }
+                LOGGER.info("C2ME regen debug: lowLevels {}", lowLevels());
+            }
+        }
+        if (!WAITING_RELOAD.isEmpty()) {
+            Iterator<Pending> iterator = WAITING_RELOAD.iterator();
+            while (iterator.hasNext()) {
+                Pending pending = iterator.next();
+                if (pending.server != server) {
+                    continue;
+                }
+                if (pending.isRegenerated()) {
+                    LOGGER.info("C2ME regen: chunk {} regenerated", pending.pos);
+                    server.getPlayerList().broadcastSystemMessage(
+                        Component.translatable("modpack_core.command.regen.regenerated",
+                            pending.pos.x, pending.pos.z), false);
+                    iterator.remove();
+                }
+            }
         }
     }
 
-    private static int getOrdinal(Object status) throws ReflectiveOperationException {
-        return (Integer) status.getClass().getMethod("ordinal").invoke(status);
+    private static void erase(ServerLevel level, ChunkPos pos) {
+        ChunkMap chunkMap = level.getChunkSource().chunkMap;
+        chunkMap.flushWorker();
+        chunkMap.write(pos, null).join();
+        chunkMap.flushWorker();
+        ServerChunkCache source = level.getChunkSource();
+        ((ServerChunkCacheAccessor) source).modpackcore$clearCache();
+        clearPoi(source, pos);
     }
 
-    private static void releaseDependencies(Object backing, Object chunkSystem, int fromOrdinal)
-        throws ReflectiveOperationException {
-        int deferredOrdinal = getOrdinal(deferredStatus);
-        for (int i = fromOrdinal; i > deferredOrdinal; i--) {
-            Object status = allStatuses[i];
-            Object deps = getDependenciesMethod.invoke(backing, status);
-            if (deps == null) {
-                continue;
-            }
-            for (Object pair : (Object[]) deps) {
-                Object key = pair.getClass().getMethod("key").invoke(pair);
-                Object depStatus = pair.getClass().getMethod("status").invoke(pair);
-                removeDependencyTicketMethod.invoke(backing, key, depStatus);
-            }
-            setDependenciesMethod.invoke(backing, status, null);
+    private static void clearPoi(ServerChunkCache source, ChunkPos pos) {
+        PoiManager poi = source.getPoiManager();
+        List<BlockPos> stale = poi.getInChunk(type -> true, pos, PoiManager.Occupancy.ANY)
+            .map(PoiRecord::getPos)
+            .toList();
+        stale.forEach(poi::remove);
+        poi.flush(pos);
+    }
+
+    private static final class Pending {
+        private final MinecraftServer server;
+        private final ServerLevel level;
+        private final ChunkMap chunkMap;
+        private final Object chunkSystem;
+        private final ChunkPos pos;
+
+        private Pending(ServerLevel level, ChunkMap chunkMap, Object chunkSystem, ChunkPos pos) {
+            this.server = level.getServer();
+            this.level = level;
+            this.chunkMap = chunkMap;
+            this.chunkSystem = chunkSystem;
+            this.pos = pos;
         }
-        flushDependencyCacheMethod.invoke(backing, chunkSystem);
-    }
 
-    @SuppressWarnings("unchecked")
-    private static void clearChunkState(Object backing) throws ReflectiveOperationException {
-        Field itemField = backing.getClass().getDeclaredField("item");
-        itemField.setAccessible(true);
-        Object itemRef = itemField.get(backing);
-        ((AtomicReference<Object>) itemRef)
-            .set(chunkStateConstructor.newInstance(null, null, null, false));
-    }
-
-    private static void resetTicketConsumptions(Object backing) throws ReflectiveOperationException {
-        forEachTicket(backing, ticket -> {
+        private Object holder() {
             try {
-                consumptionsField.setInt(ticket, 1);
-            } catch (IllegalAccessException e) {
-                throw new RuntimeException(e);
+                return getHolderMethod.invoke(chunkSystem, pos);
+            } catch (ReflectiveOperationException | RuntimeException e) {
+                LOGGER.error("Unable to read C2ME chunk holder for {}", pos, e);
+                return null;
             }
-        });
+        }
+
+        private boolean isRegenerated() {
+            Object holder = holder();
+            if (holder == null) {
+                return false;
+            }
+            try {
+                Object status = getStatusMethod.invoke(holder);
+                return (Integer) ordinalMethod.invoke(status) >= blockTickingOrdinal;
+            } catch (ReflectiveOperationException | RuntimeException e) {
+                LOGGER.error("Unable to read C2ME chunk status for {}", pos, e);
+                return false;
+            }
+        }
+
+        private String describe() {
+            Object holder = holder();
+            if (holder == null) {
+                return "null";
+            }
+            try {
+                Object status = getStatusMethod.invoke(holder);
+                Object target = getTargetStatusMethod.invoke(holder);
+                Object flags = getFlagsMethod.invoke(holder);
+                StringBuilder tickets = new StringBuilder();
+                Object ticketSet = ticketsField.get(holder);
+                for (Object st : allStatuses) {
+                    Object set = getTicketsForStatusMethod.invoke(ticketSet, st);
+                    if (!((Set<?>) set).isEmpty()) {
+                        tickets.append(st).append('[');
+                        for (Object ticket : (Set<?>) set) {
+                            Object type = ticket.getClass().getMethod("getType").invoke(ticket);
+                            Object desc = type.getClass().getMethod("getDescription").invoke(type);
+                            tickets.append(desc).append(':')
+                                .append(ticket.getClass().getMethod("getSource").invoke(ticket)).append(' ');
+                        }
+                        tickets.append(']');
+                    }
+                }
+                return "status=" + status + " target=" + target + " flags=" + flags + " tickets=" + tickets
+                    + " managed=" + managedLevel(holder) + " tracker=" + trackerLevel()
+                    + " neighbors=" + neighborLevels() + " vanillaTickets=" + vanillaTickets()
+                    + " chain=" + traceChain();
+            } catch (ReflectiveOperationException | RuntimeException e) {
+                return "err " + e;
+            }
+        }
+
+        private String traceChain() {
+            try {
+                Object levels = levelsMap();
+                Method get = levels.getClass().getMethod("get", long.class);
+                StringBuilder builder = new StringBuilder();
+                int cx = pos.x;
+                int cz = pos.z;
+                int cur = (Integer) get.invoke(levels, new ChunkPos(cx, cz).toLong());
+                builder.append('[').append(cx).append(',').append(cz).append("]=").append(cur);
+                for (int step = 0; step < 40 && cur < 45; step++) {
+                    int bestDx = 0;
+                    int bestDz = 0;
+                    int best = cur;
+                    for (int dx = -1; dx <= 1; dx++) {
+                        for (int dz = -1; dz <= 1; dz++) {
+                            if (dx == 0 && dz == 0) {
+                                continue;
+                            }
+                            int lv = (Integer) get.invoke(levels,
+                                new ChunkPos(cx + dx, cz + dz).toLong());
+                            if (lv < best) {
+                                best = lv;
+                                bestDx = dx;
+                                bestDz = dz;
+                            }
+                        }
+                    }
+                    if (best == cur) {
+                        break;
+                    }
+                    cx += bestDx;
+                    cz += bestDz;
+                    cur = best;
+                    builder.append(" -> [").append(cx).append(',').append(cz).append("]=").append(cur);
+                }
+                return builder.toString();
+            } catch (ReflectiveOperationException | RuntimeException e) {
+                return "err " + e;
+            }
+        }
+
+        private String vanillaTickets() {
+            try {
+                Object distanceManager = chunkMap.getDistanceManager();
+                Field tf = distanceManager.getClass().getSuperclass().getDeclaredField("tickets");
+                tf.setAccessible(true);
+                Object map = tf.get(distanceManager);
+                Method get = map.getClass().getMethod("get", long.class);
+                Object set = get.invoke(map, pos.toLong());
+                if (set == null) {
+                    return "none";
+                }
+                StringBuilder builder = new StringBuilder();
+                for (Object ticket : (Iterable<?>) set) {
+                    Object type = ticket.getClass().getMethod("getType").invoke(ticket);
+                    Object level = ticket.getClass().getMethod("getTicketLevel").invoke(ticket);
+                    Object key = ticket.getClass().getMethod("getKey").invoke(ticket);
+                    builder.append(type).append('/').append(level).append('/').append(key).append(' ');
+                }
+                return builder.toString();
+            } catch (ReflectiveOperationException | RuntimeException e) {
+                return "err " + e;
+            }
+        }
+
+        private String neighborLevels() {
+            try {
+                Object levels = levelsMap();
+                Method get = levels.getClass().getMethod("get", long.class);
+                StringBuilder builder = new StringBuilder();
+                for (int dx = -1; dx <= 1; dx++) {
+                    for (int dz = -1; dz <= 1; dz++) {
+                        if (dx == 0 && dz == 0) {
+                            continue;
+                        }
+                        builder.append(dx).append(',').append(dz).append('=')
+                            .append(get.invoke(levels, new ChunkPos(pos.x + dx, pos.z + dz).toLong())).append(' ');
+                    }
+                }
+                return builder.toString();
+            } catch (ReflectiveOperationException | RuntimeException e) {
+                return "err " + e;
+            }
+        }
+
+        private Object levelsMap() throws ReflectiveOperationException {
+            Object distanceManager = chunkMap.getDistanceManager();
+            Field tf = distanceManager.getClass().getSuperclass().getDeclaredField("ticketTracker");
+            tf.setAccessible(true);
+            Object tracker = tf.get(distanceManager);
+            Field lf = tracker.getClass().getDeclaredField("c2me$levels");
+            lf.setAccessible(true);
+            return lf.get(tracker);
+        }
+
+        private Object managedLevel(Object holder) {
+            try {
+                Object chunkSystem = this.chunkSystem;
+                Object map = chunkSystem.getClass().getDeclaredField("managedTickets");
+                ((Field) map).setAccessible(true);
+                Object managed = ((Field) map).get(chunkSystem);
+                return managed.getClass().getMethod("get", long.class).invoke(managed, pos.toLong());
+            } catch (ReflectiveOperationException | RuntimeException e) {
+                return "err " + e;
+            }
+        }
+
+        private Object trackerLevel() {
+            try {
+                Object distanceManager = chunkMap.getDistanceManager();
+                Field tf = distanceManager.getClass().getSuperclass().getDeclaredField("ticketTracker");
+                tf.setAccessible(true);
+                Object tracker = tf.get(distanceManager);
+                Field lf = tracker.getClass().getDeclaredField("c2me$levels");
+                lf.setAccessible(true);
+                Object levels = lf.get(tracker);
+                return levels.getClass().getMethod("get", long.class).invoke(levels, pos.toLong());
+            } catch (ReflectiveOperationException | RuntimeException e) {
+                return "err " + e;
+            }
+        }
     }
 
-    private static void forEachTicket(Object backing, Consumer<Object> action)
-        throws ReflectiveOperationException {
-        Field ticketsField = backing.getClass().getDeclaredField("tickets");
-        ticketsField.setAccessible(true);
-        Object tickets = ticketsField.get(backing);
-        Object[] all = allStatuses;
-        Method forStatus = tickets.getClass().getMethod("getTicketsForStatus", itemStatusClass);
-        for (Object st : all) {
-            Object set = forStatus.invoke(tickets, st);
-            for (Object ticket : (Set<?>) set) {
-                action.accept(ticket);
+    private static String lowLevels() {
+        try {
+            // Reuse the level map from the first pending chunk's chunk map.
+            for (Pending pending : PENDING) {
+                Object levels = pending.levelsMap();
+                int size = (Integer) levels.getClass().getMethod("size").invoke(levels);
+                StringBuilder builder = new StringBuilder("size=").append(size).append(' ');
+                Object entrySet = levels.getClass().getMethod("long2IntEntrySet").invoke(levels);
+                int shown = 0;
+                for (Object entry : (Iterable<?>) entrySet) {
+                    Method getLongKey = entry.getClass().getMethod("getLongKey");
+                    Method getIntValue = entry.getClass().getMethod("getIntValue");
+                    getLongKey.setAccessible(true);
+                    getIntValue.setAccessible(true);
+                    Object key = getLongKey.invoke(entry);
+                    Object value = getIntValue.invoke(entry);
+                    builder.append(new ChunkPos((Long) key)).append('=').append(value).append(' ');
+                    if (++shown >= 24) {
+                        break;
+                    }
+                }
+                return builder.toString();
             }
+            return "no-pending";
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            return "err " + e;
         }
     }
 
@@ -231,40 +404,29 @@ public final class C2MEChunkSystemIntegration {
         try {
             chunkSystemAccessClass = Class.forName(CHUNK_SYSTEM_ACCESS_CLASS);
             getChunkSystemMethod = chunkSystemAccessClass.getMethod("c2me$getTheChunkSystem");
-            Class<?> chunkSystemClass =
-                Class.forName("com.ishland.c2me.rewrites.chunksystem.common.TheChunkSystem");
-            schedulerClass =
+            Class<?> schedulerClass =
                 Class.forName("com.ishland.flowsched.scheduler.StatusAdvancingScheduler");
-            itemStatusClass = Class.forName("com.ishland.flowsched.scheduler.ItemStatus");
-            Class<?> itemHolderClass = Class.forName("com.ishland.flowsched.scheduler.ItemHolder");
-            Class<?> itemTicketClass = Class.forName("com.ishland.flowsched.scheduler.ItemTicket");
-            newChunkStatusClass =
+            Class<?> itemHolderClass =
+                Class.forName("com.ishland.flowsched.scheduler.ItemHolder");
+            Class<?> itemStatusClassInit =
+                Class.forName("com.ishland.flowsched.scheduler.ItemStatus");
+            itemStatusClass = itemStatusClassInit;
+            Class<?> newChunkStatusClass =
                 Class.forName("com.ishland.c2me.rewrites.chunksystem.common.NewChunkStatus");
-            chunkStateClass =
-                Class.forName("com.ishland.c2me.rewrites.chunksystem.common.ChunkState");
-            keyStatusPairClass = Class.forName("com.ishland.flowsched.scheduler.KeyStatusPair");
-            allStatuses = (Object[]) newChunkStatusClass.getField("ALL_STATUSES").get(null);
-
             getHolderMethod = schedulerClass.getMethod("getHolder", Object.class);
             getStatusMethod = itemHolderClass.getMethod("getStatus");
-            getPrevMethod = itemStatusClass.getMethod("getPrev");
-            setStatusMethod = itemHolderClass.getMethod("setStatus", itemStatusClass, boolean.class);
-            markDirtyMethod = itemHolderClass.getMethod("markDirty", schedulerClass);
-            getDependenciesMethod = itemHolderClass.getMethod("getDependencies", itemStatusClass);
-            removeDependencyTicketMethod =
-                itemHolderClass.getMethod("removeDependencyTicket", Object.class, itemStatusClass);
-            setDependenciesMethod = itemHolderClass.getMethod(
-                "setDependencies", itemStatusClass, Array.newInstance(keyStatusPairClass, 0).getClass());
-            flushDependencyCacheMethod =
-                itemHolderClass.getMethod("flushDependencyCache0", schedulerClass);
-            consumptionsField = itemTicketClass.getDeclaredField("consumptions");
-            consumptionsField.setAccessible(true);
-            deferredStatus = newChunkStatusClass.getField("DEFERRED").get(null);
-            chunkStateConstructor = chunkStateClass.getConstructor(
-                ChunkAccess.class, ProtoChunk.class, ChunkStatus.class, boolean.class);
+            getTargetStatusMethod = itemHolderClass.getMethod("getTargetStatus");
+            getFlagsMethod = itemHolderClass.getMethod("getFlags");
+            ticketsField = itemHolderClass.getDeclaredField("tickets");
+            ticketsField.setAccessible(true);
+            getTicketsForStatusMethod = Class.forName("com.ishland.flowsched.scheduler.TicketSet")
+                .getMethod("getTicketsForStatus", itemStatusClass);
+            allStatuses = (Object[]) newChunkStatusClass.getField("ALL_STATUSES").get(null);
+            ordinalMethod = itemStatusClass.getMethod("ordinal");
+            Object blockTicking = newChunkStatusClass.getField("BLOCK_TICKING").get(null);
+            blockTickingOrdinal = (Integer) ordinalMethod.invoke(blockTicking);
             return true;
-        } catch (ClassNotFoundException | NoSuchMethodException | NoSuchFieldException
-                 | IllegalAccessException e) {
+        } catch (ReflectiveOperationException e) {
             LOGGER.debug("C2ME chunk system rewrite is not available, using the vanilla regeneration path", e);
             unavailable = true;
             return false;

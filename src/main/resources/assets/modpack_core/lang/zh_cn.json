@@ -2,10 +2,13 @@
   "modpack_core.configuration.title": "Modpack Core",
   "modpack_core.configuration.section.modpack.core.common.toml": "选项",
   "modpack_core.configuration.section.modpack.core.common.toml.title": "选项",
-  "modpack_core.command.regen.started": "开始重新生成 %s 个区块，可能需要一段时间",
-  "modpack_core.command.regen.progress": "已重新生成 %s / %s - 区块 [%s, %s]",
-  "modpack_core.command.regen.failed": "区块 [%s, %s] 重新生成失败",
-  "modpack_core.command.regen.claimed": "跳过区块 [%s, %s]：已被认领",
-  "modpack_core.command.regen.finished": "已重新生成 %s / %s 个区块",
+  "modpack_core.command.regen.started": "标记 %s 个区块",
+  "modpack_core.command.regen.progress": "完成 %s/%s [%s, %s]",
+  "modpack_core.command.regen.failed": "失败 [%s, %s]",
+  "modpack_core.command.regen.claimed": "跳过 [%s, %s]：已认领",
+  "modpack_core.command.regen.finished": "完成 %s/%s",
+  "modpack_core.command.regen.marked": "标记 %s/%s [%s, %s]",
+  "modpack_core.command.regen.unloaded": "已卸载 [%s, %s]，数据已清除",
+  "modpack_core.command.regen.regenerated": "已重新生成 [%s, %s]",
   "modpack_core.gui.regenerate_chunks": "重新生成区块（%s × %s）"
 }

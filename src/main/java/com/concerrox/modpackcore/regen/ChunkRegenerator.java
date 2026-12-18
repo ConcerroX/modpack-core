@@ -52,10 +52,10 @@ public final class ChunkRegenerator {
         ChunkMap chunkMap = source.chunkMap;
 
         // With C2ME the vanilla chunk maps are only a throttled compatibility layer, so the
-        // chunk has to be driven through C2ME's own ticket system instead.
+        // chunk cannot be dropped on demand. It is marked instead, and its saved data is
+        // erased once C2ME naturally unloads it.
         if (C2MEChunkSystemIntegration.isActive(chunkMap)) {
-            discardEntities(level, pos);
-            return C2MEChunkSystemIntegration.regenerate(level, pos);
+            return C2MEChunkSystemIntegration.markForRegeneration(level, pos);
         }
 
         ChunkMapAccessor access = (ChunkMapAccessor) chunkMap;

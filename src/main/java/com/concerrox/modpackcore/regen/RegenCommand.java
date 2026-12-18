@@ -1,6 +1,7 @@
 package com.concerrox.modpackcore.regen;
 
 import com.concerrox.modpackcore.ModpackCore;
+import com.concerrox.modpackcore.integration.C2MEChunkSystemIntegration;
 import com.concerrox.modpackcore.integration.OpenPartiesAndClaimsIntegration;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
@@ -75,15 +76,19 @@ public final class RegenCommand {
 
     private static int run(CommandSourceStack source, List<ChunkPos> targets) {
         ServerLevel level = source.getLevel();
-        source.sendSuccess(() -> Component.translatable("modpack_core.command.regen.started", targets.size()), true);
+        if (!C2MEChunkSystemIntegration.isActive(level.getChunkSource().chunkMap)) {
+            source.sendSuccess(() -> Component.translatable("modpack_core.command.regen.started", targets.size()), true);
+        }
         step(level, targets, 0, 0, source);
         return targets.size();
     }
 
     private static void step(ServerLevel level, List<ChunkPos> targets, int index, int done, CommandSourceStack source) {
         if (index >= targets.size()) {
-            source.sendSuccess(
-                () -> Component.translatable("modpack_core.command.regen.finished", done, targets.size()), true);
+            if (!C2MEChunkSystemIntegration.isActive(level.getChunkSource().chunkMap)) {
+                source.sendSuccess(
+                    () -> Component.translatable("modpack_core.command.regen.finished", done, targets.size()), true);
+            }
             return;
         }
 
@@ -102,8 +107,10 @@ public final class RegenCommand {
             boolean success = Boolean.TRUE.equals(ok);
             int nextDone = success ? done + 1 : done;
             if (success) {
-                source.sendSuccess(() -> Component.translatable(
-                    "modpack_core.command.regen.progress", nextDone, targets.size(), pos.x, pos.z), false);
+                String key = C2MEChunkSystemIntegration.isActive(level.getChunkSource().chunkMap)
+                    ? "modpack_core.command.regen.marked"
+                    : "modpack_core.command.regen.progress";
+                source.sendSuccess(() -> Component.translatable(key, nextDone, targets.size(), pos.x, pos.z), false);
             } else {
                 source.sendFailure(Component.translatable("modpack_core.command.regen.failed", pos.x, pos.z));
             }

@@ -1,6 +1,7 @@
 package com.concerrox.modpackcore;
 
 import com.concerrox.modpackcore.config.ModpackCoreConfig;
+import com.concerrox.modpackcore.integration.C2MEChunkSystemIntegration;
 import com.concerrox.modpackcore.pack.PackRepositorySource;
 import com.concerrox.modpackcore.regen.RegenCommand;
 import com.mojang.logging.LogUtils;
@@ -14,6 +15,7 @@ import net.neoforged.fml.loading.FMLPaths;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.AddPackFindersEvent;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
+import net.neoforged.neoforge.event.tick.ServerTickEvent;
 import org.slf4j.Logger;
 
 /**
@@ -34,7 +36,12 @@ public final class ModpackCore {
         modContainer.registerConfig(ModConfig.Type.COMMON, ModpackCoreConfig.SPEC);
         modEventBus.addListener(ModpackCore::addPackRepositorySources);
         NeoForge.EVENT_BUS.addListener(ModpackCore::registerCommands);
+        NeoForge.EVENT_BUS.addListener(ModpackCore::onServerTick);
         LOGGER.info("Modpack Core loaded");
+    }
+
+    private static void onServerTick(ServerTickEvent.Post event) {
+        C2MEChunkSystemIntegration.tick(event.getServer());
     }
 
     private static void addPackRepositorySources(AddPackFindersEvent event) {
